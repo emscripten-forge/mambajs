@@ -41,7 +41,7 @@ export function getParentDirectory(filePath: string): string {
 /**
  * Files, with or without their metadata
  */
-export type AnyFilesData = FilesData | FilesDataWithMetadata;
+export type FilesDataLike = FilesData | FilesDataWithMetadata;
 
 function isFileEntry(value: Uint8Array | IFileEntry): value is IFileEntry {
   return !ArrayBuffer.isView(value);
@@ -84,7 +84,7 @@ export function createFileEntry(data: Uint8Array): IFileEntry {
 }
 
 export function getSharedLibs(
-  files: AnyFilesData,
+  files: FilesDataLike,
   prefix: string
 ): TSharedLibs {
   const sharedLibs: TSharedLibs = [];
@@ -201,7 +201,7 @@ export function checkWasmMagicNumber(uint8Array: Uint8Array): boolean {
   );
 }
 
-export function isCondaMeta(files: AnyFilesData): boolean {
+export function isCondaMeta(files: FilesDataLike): boolean {
   let isCondaMetaFile = false;
   Object.keys(files).forEach(filename => {
     const regexp = 'conda-meta';
@@ -277,7 +277,7 @@ function applyMetadata(FS: any, path: string, metadata: IFileMetadata): void {
  */
 export function saveFilesIntoEmscriptenFS(
   FS: any,
-  files: AnyFilesData,
+  files: FilesDataLike,
   prefix: string
 ): void {
   try {
