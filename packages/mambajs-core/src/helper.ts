@@ -1,4 +1,10 @@
-import { FilesData, IUnpackJSAPI } from '@emscripten-forge/untarjs';
+import {
+  FilesData,
+  FilesDataWithMetadata,
+  IFileEntry,
+  IFileMetadata,
+  IUnpackJSAPI
+} from '@emscripten-forge/untarjs';
 import { parse } from 'yaml';
 import {
   DEFAULT_CHANNELS,
@@ -32,13 +38,61 @@ export function getParentDirectory(filePath: string): string {
   return filePath.substring(0, filePath.lastIndexOf('/'));
 }
 
-export function getSharedLibs(files: FilesData, prefix: string): TSharedLibs {
+/**
+ * Files, with or without their metadata
+ */
+export type AnyFilesData = FilesData | FilesDataWithMetadata;
+
+function isFileEntry(value: Uint8Array | IFileEntry): value is IFileEntry {
+  return !ArrayBuffer.isView(value);
+}
+
+function getFileContent(value: Uint8Array | IFileEntry): Uint8Array {
+  return isFileEntry(value) ? value.data : value;
+}
+
+/**
+ * Drop the files metadata
+ * @param files The files with their metadata
+ * @returns The files content
+ */
+export function stripMetadata(files: FilesDataWithMetadata): FilesData {
+  const result: FilesData = {};
+  for (const filename of Object.keys(files)) {
+    result[filename] = files[filename].data;
+  }
+  return result;
+}
+
+/**
+ * Create a regular file entry with default metadata, for files which are not coming from an archive
+ * @param data The file content
+ * @returns The file entry
+ */
+export function createFileEntry(data: Uint8Array): IFileEntry {
+  return {
+    data,
+    metadata: {
+      mode: 0o644,
+      type: 'file',
+      size: data.byteLength,
+      mtime: Math.floor(Date.now() / 1000),
+      uid: 0,
+      gid: 0
+    }
+  };
+}
+
+export function getSharedLibs(
+  files: AnyFilesData,
+  prefix: string
+): TSharedLibs {
   const sharedLibs: TSharedLibs = [];
 
   Object.keys(files).map(file => {
     if (
       (file.endsWith('.so') || file.includes('.so.')) &&
-      checkWasmMagicNumber(files[file])
+      checkWasmMagicNumber(getFileContent(files[file]))
     ) {
       sharedLibs.push(`${prefix}/${file}`);
     }
@@ -147,7 +201,7 @@ export function checkWasmMagicNumber(uint8Array: Uint8Array): boolean {
   );
 }
 
-export function isCondaMeta(files: FilesData): boolean {
+export function isCondaMeta(files: AnyFilesData): boolean {
   let isCondaMetaFile = false;
   Object.keys(files).forEach(filename => {
     const regexp = 'conda-meta';
@@ -158,19 +212,108 @@ export function isCondaMeta(files: FilesData): boolean {
   return isCondaMetaFile;
 }
 
+// Emscripten (musl) open flags
+const O_WRONLY = 1;
+const O_CREAT = 64;
+const O_TRUNC = 512;
+const O_NOFOLLOW = 131072;
+
+function ensureDirectory(FS: any, dir: string): void {
+  if (dir && !FS.analyzePath(dir).exists) {
+    FS.mkdirTree(dir);
+  }
+}
+
+/**
+ * Remove the node at path if it exists and is not a directory, so that it can be replaced
+ */
+function removeExistingNode(FS: any, path: string): boolean {
+  const pathInfo = FS.analyzePath(path, true);
+  if (!pathInfo.exists || FS.isDir(pathInfo.object.mode)) {
+    return false;
+  }
+  FS.unlink(path);
+  return true;
+}
+
+function writeFile(FS: any, path: string, data: Uint8Array): void {
+  // Do not follow symlinks: writing through an existing symlink would overwrite its target
+  const opts = { flags: O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW };
+  try {
+    FS.writeFile(path, data, opts);
+  } catch (error) {
+    // The path exists but cannot be written (symlink, or read-only file): replace it
+    if (!removeExistingNode(FS, path)) {
+      throw error;
+    }
+    FS.writeFile(path, data, opts);
+  }
+}
+
+function applyMetadata(FS: any, path: string, metadata: IFileMetadata): void {
+  // Archives without permissions (e.g. some zip files) report a mode without any read bit,
+  // keep the default mode for those as they would not be readable otherwise
+  if (metadata.mode & 0o444) {
+    FS.chmod(path, metadata.mode);
+  }
+  if (metadata.mtime > 0) {
+    // Emscripten timestamps are in milliseconds
+    const mtime = metadata.mtime * 1000;
+    FS.utime(path, mtime, mtime);
+  }
+}
+
+/**
+ * Write files into an Emscripten FS.
+ *
+ * If the files come with their metadata (see `untarCondaPackageWithMetadata`):
+ * - symlinks are created as symlinks
+ * - directories are created (their permissions are not applied, so that their content can be written)
+ * - files permissions and modification times are applied
+ *
+ * @param FS The Emscripten FS
+ * @param files The files to write
+ * @param prefix The prefix the files paths are relative to
+ */
 export function saveFilesIntoEmscriptenFS(
   FS: any,
-  files: FilesData,
+  files: AnyFilesData,
   prefix: string
 ): void {
   try {
     Object.keys(files).forEach(filename => {
-      const dir = getParentDirectory(filename);
-      if (!FS.analyzePath(dir).exists) {
-        FS.mkdirTree(dir);
+      const value = files[filename];
+      const path = `${prefix}/${filename}`;
+
+      if (!isFileEntry(value)) {
+        ensureDirectory(FS, getParentDirectory(path));
+        FS.writeFile(path, value);
+        return;
       }
 
-      FS.writeFile(`${prefix}/${filename}`, files[filename]);
+      const { data, metadata } = value;
+
+      if (metadata.type === 'directory') {
+        ensureDirectory(FS, path);
+        return;
+      }
+
+      ensureDirectory(FS, getParentDirectory(path));
+
+      if (metadata.type === 'symlink' && metadata.linkTarget) {
+        try {
+          FS.symlink(metadata.linkTarget, path);
+        } catch (error) {
+          if (!removeExistingNode(FS, path)) {
+            throw error;
+          }
+          FS.symlink(metadata.linkTarget, path);
+        }
+        return;
+      }
+
+      writeFile(FS, path, data);
+      applyMetadata(FS, path, metadata);
     });
   } catch (error: any) {
     throw new Error(error?.message);
@@ -200,10 +343,16 @@ export function removeFilesFromEmscriptenFS(FS: any, paths: string[]): void {
     const pwd = FS.cwd();
     FS.chdir('/');
     paths.forEach(path => {
-      const pathInfo = FS.analyzePath(path);
+      // Do not follow symlinks: remove the link itself, even if its target was already removed
+      const pathInfo = FS.analyzePath(path, true);
 
       if (pathInfo.exists) {
-        if (pathInfo.isDir) {
+        if (FS.isDir(pathInfo.object.mode)) {
+          // Directories which are not empty yet are removed with the last file
+          // they contain (see removeParentDirIfEmpty)
+          if (FS.readdir(path).length !== 2) {
+            return;
+          }
           FS.rmdir(path);
         } else {
           FS.unlink(path);
@@ -263,6 +412,18 @@ export interface IUntarCondaPackageOptions {
 export async function untarCondaPackage(
   options: IUntarCondaPackageOptions
 ): Promise<FilesData> {
+  return stripMetadata(await untarCondaPackageWithMetadata(options));
+}
+
+/**
+ * Untar conda or empacked package, given a URL to it, keeping the files metadata
+ * (permissions, modification time, symlinks). This will also do prefix relocation.
+ * @param options The function options
+ * @returns the files to install, with their metadata
+ */
+export async function untarCondaPackageWithMetadata(
+  options: IUntarCondaPackageOptions
+): Promise<FilesDataWithMetadata> {
   const {
     url,
     data,
@@ -273,24 +434,34 @@ export async function untarCondaPackage(
     pythonVersion
   } = options;
 
-  let extractedFiles: FilesData;
+  let extractedFiles: FilesDataWithMetadata;
   if (data) {
-    extractedFiles = await untarjs.extractData(data);
+    extractedFiles = await untarjs.extractDataWithMetadata(data);
   } else {
-    extractedFiles = await untarjs.extract(url);
+    extractedFiles = await untarjs.extractWithMetadata(url);
   }
 
-  const { info, pkg } = await splitPackageInfo(url, extractedFiles, untarjs);
+  const { info, pkg } = await splitPackageInfoWithMetadata(
+    url,
+    extractedFiles,
+    untarjs
+  );
+
+  resolveHardlinks(pkg);
 
   // Prefix relocation
   if (info['info/paths.json']) {
     const paths = JSON.parse(
-      new TextDecoder('utf-8').decode(info['info/paths.json'])
+      new TextDecoder('utf-8').decode(info['info/paths.json'].data)
     );
+    // Relocated content, by original content. Symlinks share the content of their target,
+    // this is used to give them the relocated content of their target
+    const relocated = new Map<Uint8Array, Uint8Array>();
     for (const filedesc of paths['paths']) {
+      const entry = pkg[filedesc['_path']];
       // If it doesn't need to be relocated, or if the file has
       // been filtered out from the package, bail early
-      if (!filedesc['prefix_placeholder'] || !pkg[filedesc['_path']]) {
+      if (!filedesc['prefix_placeholder'] || !entry) {
         continue;
       }
 
@@ -301,18 +472,24 @@ export async function untarCondaPackage(
       // TextDecoder cannot decode the null bytes (zero-padding), so we cannot do the zero-padding
       // for any file that will be text decoded (.json, .py etc)
       // We only do the zero-padding on detected binary files. Is there a better way to detect them?
-      if (hasNullBytes(pkg[filedesc['_path']])) {
-        pkg[filedesc['_path']] = replaceStringWithZeroPadding(
-          pkg[filedesc['_path']],
-          prefixPlaceholder,
-          relocatePrefix || ''
-        );
-      } else {
-        pkg[filedesc['_path']] = replaceString(
-          pkg[filedesc['_path']],
-          prefixPlaceholder,
-          relocatePrefix || ''
-        );
+      const original = entry.data;
+      const content = hasNullBytes(original)
+        ? replaceStringWithZeroPadding(
+            original,
+            prefixPlaceholder,
+            relocatePrefix || ''
+          )
+        : replaceString(original, prefixPlaceholder, relocatePrefix || '');
+      relocated.set(original, content);
+    }
+
+    for (const filename of Object.keys(pkg)) {
+      const content = relocated.get(pkg[filename].data);
+      if (content) {
+        pkg[filename] = {
+          data: content,
+          metadata: { ...pkg[filename].metadata, size: content.byteLength }
+        };
       }
     }
   }
@@ -329,13 +506,89 @@ export async function untarCondaPackage(
   }
 
   if (generateCondaMeta) {
+    const condaMeta = getCondaMetaFile(stripMetadata(info), !!verbose);
+    const condaMetaFiles: FilesDataWithMetadata = {};
+    for (const filename of Object.keys(condaMeta)) {
+      condaMetaFiles[filename] = createFileEntry(condaMeta[filename]);
+    }
+
     return {
       ...pkg,
-      ...getCondaMetaFile(info, !!verbose)
+      ...condaMetaFiles
     };
   }
 
   return pkg;
+}
+
+/**
+ * Give hardlinks the content of the file they link to (when it is in the package),
+ * the Emscripten FS does not support hardlinks
+ * @param files The package files, with their paths in the archive
+ */
+function resolveHardlinks(files: FilesDataWithMetadata): void {
+  for (const filename of Object.keys(files)) {
+    const { metadata } = files[filename];
+    if (metadata.type !== 'hardlink' || !metadata.linkTarget) {
+      continue;
+    }
+
+    const target = files[metadata.linkTarget];
+    if (target && target.metadata.type === 'file') {
+      files[filename] = {
+        data: target.data,
+        metadata: { ...metadata, size: target.data.byteLength }
+      };
+    }
+  }
+}
+
+async function splitPackageInfoGeneric<T>(
+  filename: string,
+  files: { [filename: string]: T },
+  getContent: (value: T) => Uint8Array,
+  extract: (data: Uint8Array) => Promise<{ [filename: string]: T }>
+): Promise<{
+  info: { [filename: string]: T };
+  pkg: { [filename: string]: T };
+}> {
+  let info: { [filename: string]: T } = {};
+  let pkg: { [filename: string]: T } = {};
+
+  // For .conda files, extract info and pkg separately
+  if (filename.toLowerCase().endsWith('.conda')) {
+    let condaPackage: Uint8Array = new Uint8Array();
+    let packageInfo: Uint8Array = new Uint8Array();
+
+    Object.keys(files).map(file => {
+      if (file.startsWith('pkg-')) {
+        condaPackage = getContent(files[file]);
+      } else if (file.startsWith('info-')) {
+        packageInfo = getContent(files[file]);
+      }
+    });
+
+    if (
+      (condaPackage && condaPackage.byteLength === 0) ||
+      (packageInfo && packageInfo.byteLength === 0)
+    ) {
+      throw new Error(`Invalid .conda package ${filename}`);
+    }
+
+    pkg = await extract(condaPackage);
+    info = await extract(packageInfo);
+  } else {
+    // For tar.gz packages, extract everything from the info directory
+    Object.keys(files).map(file => {
+      if (file.startsWith('info/')) {
+        info[file] = files[file];
+      } else {
+        pkg[file] = files[file];
+      }
+    });
+  }
+
+  return { info, pkg };
 }
 
 /**
@@ -350,43 +603,32 @@ export async function splitPackageInfo(
   files: FilesData,
   untarjs: IUnpackJSAPI
 ): Promise<{ info: FilesData; pkg: FilesData }> {
-  let info: FilesData = {};
-  let pkg: FilesData = {};
+  return splitPackageInfoGeneric(
+    filename,
+    files,
+    content => content,
+    data => untarjs.extractData(data)
+  );
+}
 
-  // For .conda files, extract info and pkg separately
-  if (filename.toLowerCase().endsWith('.conda')) {
-    let condaPackage: Uint8Array = new Uint8Array();
-    let packageInfo: Uint8Array = new Uint8Array();
-
-    Object.keys(files).map(file => {
-      if (file.startsWith('pkg-')) {
-        condaPackage = files[file];
-      } else if (file.startsWith('info-')) {
-        packageInfo = files[file];
-      }
-    });
-
-    if (
-      (condaPackage && condaPackage.byteLength === 0) ||
-      (packageInfo && packageInfo.byteLength === 0)
-    ) {
-      throw new Error(`Invalid .conda package ${filename}`);
-    }
-
-    pkg = await untarjs.extractData(condaPackage);
-    info = await untarjs.extractData(packageInfo);
-  } else {
-    // For tar.gz packages, extract everything from the info directory
-    Object.keys(files).map(file => {
-      if (file.startsWith('info/')) {
-        info[file] = files[file];
-      } else {
-        pkg[file] = files[file];
-      }
-    });
-  }
-
-  return { info, pkg };
+/**
+ * Split package info from actual package files, keeping the files metadata
+ * @param filename The original filename
+ * @param files The package files
+ * @param untarjs The current untarjs instance
+ * @returns Splitted files between info and actual package files
+ */
+export async function splitPackageInfoWithMetadata(
+  filename: string,
+  files: FilesDataWithMetadata,
+  untarjs: IUnpackJSAPI
+): Promise<{ info: FilesDataWithMetadata; pkg: FilesDataWithMetadata }> {
+  return splitPackageInfoGeneric(
+    filename,
+    files,
+    entry => entry.data,
+    data => untarjs.extractDataWithMetadata(data)
+  );
 }
 
 /**

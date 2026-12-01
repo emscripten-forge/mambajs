@@ -59,6 +59,17 @@ jobs:
       - name: Build mambajs JS
         run: yarn run build
 
+      - name: Install emsdk
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install 4.0.9
+          ~/emsdk/emsdk activate 4.0.9
+
+      - name: Build test fixtures
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          yarn run build:test-fixtures
+
       - name: Run JS tests
         run: yarn run test
 

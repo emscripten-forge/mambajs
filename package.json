@@ -11,8 +11,9 @@
     "prettier": "prettier --list-different --write \"packages/**/*.ts\"",
     "prettier:check": "prettier --check \"packages/**/*.ts\"",
     "eslint": "eslint --ext .ts --fix .",
-    "eslint:check": "eslint --ext .ts.",
-    "test": "rimraf unittests/testlib && npx tsc -p unittests && node unittests/runner.js"
+    "eslint:check": "eslint --ext .ts .",
+    "test": "rimraf unittests/testlib && npx tsc -p unittests && node unittests/runner.js",
+    "build:test-fixtures": "bash unittests/fixtures/emscripten-fs/build.sh"
   },
   "workspaces": {
     "packages": [

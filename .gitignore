@@ -5,6 +5,9 @@ dist/
 lib/
 unittests/testlib/
 unittests/packages/
+# Built by `yarn run build:test-fixtures`
+unittests/fixtures/emscripten-fs/fsmod.js
+unittests/fixtures/emscripten-fs/fsmod.wasm
 
 # Python stuff
 *egg-info
