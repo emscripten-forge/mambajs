@@ -32,13 +32,13 @@
   "devDependencies": {
     "@esbuild-plugins/node-globals-polyfill": "^0.2.3",
     "@esbuild-plugins/node-modules-polyfill": "^0.2.2",
-    "esbuild": "^0.24.0",
+    "esbuild": "^0.28.2",
     "rimraf": "^3.0.2",
     "typescript": "^5"
   },
   "dependencies": {
     "@conda-org/rattler": "^0.4.0",
     "@emscripten-forge/mambajs-core": "^0.25.0",
-    "yaml": "^2.7.0"
+    "yaml": "^2.9.1"
   }
 }
