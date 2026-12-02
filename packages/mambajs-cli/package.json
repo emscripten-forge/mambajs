@@ -34,7 +34,7 @@
     "@esbuild-plugins/node-globals-polyfill": "^0.2.3",
     "@esbuild-plugins/node-modules-polyfill": "^0.2.2",
     "@types/node": "^25.1.0",
-    "esbuild": "^0.24.0",
+    "esbuild": "^0.28.2",
     "rimraf": "^3.0.2",
     "typescript": "^5"
   }
