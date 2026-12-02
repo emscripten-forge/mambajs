@@ -1,6 +1,6 @@
 import {
   fetchByteArray,
-  FilesData,
+  FilesDataWithMetadata,
   initUntarJS,
   IUnpackJSAPI
 } from '@emscripten-forge/untarjs';
@@ -11,7 +11,7 @@ import {
   getSharedLibs,
   removeFilesFromEmscriptenFS,
   saveFilesIntoEmscriptenFS,
-  untarCondaPackage
+  untarCondaPackageWithMetadata
 } from './helper';
 import {
   DEFAULT_PLATFORM,
@@ -315,12 +315,13 @@ export async function installPackagesToEmscriptenFS(
   const processExtractedPackage = (
     pkg: ISolvedPackage | ISolvedPipPackage,
     filename: string,
-    extractedPackage: FilesData
+    extractedPackage: FilesDataWithMetadata
   ) => {
     sharedLibsMap[pkg.name] = getSharedLibs(extractedPackage, '');
     paths[filename] = {};
     Object.keys(extractedPackage).forEach(filen => {
-      paths[filename][filen] = `/${filen}`;
+      // Directory entries end with a slash
+      paths[filename][filen] = `/${filen}`.replace(/\/+$/, '');
     });
     saveFilesIntoEmscriptenFS(Module.FS, extractedPackage, '');
   };
@@ -330,12 +331,12 @@ export async function installPackagesToEmscriptenFS(
     Object.keys(condaPackages)
       .map(async filename => {
         const pkg = condaPackages[filename];
-        let extractedPackage: FilesData = {};
+        let extractedPackage: FilesDataWithMetadata = {};
 
         const url = pkgRootUrl
           ? `${pkgRootUrl}/${filename}`
           : computePackageUrl(pkg, filename, options.channels);
-        extractedPackage = await untarCondaPackage({
+        extractedPackage = await untarCondaPackageWithMetadata({
           url,
           untarjs,
           verbose: false,
@@ -349,7 +350,7 @@ export async function installPackagesToEmscriptenFS(
       .concat(
         Object.keys(pipPackages).map(async filename => {
           const pkg = pipPackages[filename];
-          let extractedPackage: FilesData = {};
+          let extractedPackage: FilesDataWithMetadata = {};
 
           // Special case for wheels
           if (!pythonVersion) {
@@ -362,7 +363,10 @@ export async function installPackagesToEmscriptenFS(
           const rawData = await fetchByteArray(
             pkgRootUrl ? `${pkgRootUrl}/${filename}` : pkg.url
           );
-          const rawPackageData = await untarjs.extractData(rawData, false);
+          const rawPackageData = await untarjs.extractDataWithMetadata(
+            rawData,
+            false
+          );
 
           const hasCondaMeta = Object.keys(rawPackageData).find(key =>
             key.startsWith('conda-meta')
@@ -409,7 +413,7 @@ export async function installMountPointToEmscriptenFS(
     mountPoints.map(async mountPoint => {
       const url = `${pkgRootUrl}/${mountPoint.filename}`;
       logger?.log(`Extracting ${mountPoint.filename}`);
-      const extractedMountPoint = await untarjs.extract(url);
+      const extractedMountPoint = await untarjs.extractWithMetadata(url);
 
       saveFilesIntoEmscriptenFS(Module.FS, extractedMountPoint, '');
     })

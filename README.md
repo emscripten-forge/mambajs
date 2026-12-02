@@ -138,6 +138,8 @@ const installedData = await installPackagesToEmscriptenFS({
 console.log('Shared libraries:', installedData.sharedLibs);
 ```
 
+Installed files keep the metadata of the package archives: permissions (e.g. executable bits), modification times, symlinks and directories.
+
 ### Python Environment Bootstrap
 
 ```typescript
@@ -237,6 +239,8 @@ showEnvironmentDiff(oldEnv, newEnv, console);
 - **`installPackagesToEmscriptenFS(options)`**: Install packages to filesystem
 - **`removePackagesFromEmscriptenFS(options)`**: Remove packages from filesystem
 - **`updatePackagesInEmscriptenFS(options)`**: Update packages in filesystem
+- **`untarCondaPackageWithMetadata(options)`**: Extract a conda package (with prefix relocation), keeping the files metadata
+- **`saveFilesIntoEmscriptenFS(FS, files, prefix)`**: Write files into an Emscripten FS, applying their metadata when provided
 
 ### Python & Shared Libraries
 
