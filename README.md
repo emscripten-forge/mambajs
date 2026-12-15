@@ -145,7 +145,9 @@ Installed files keep the metadata of the package archives: permissions (e.g. exe
 ```typescript
 import { bootstrapPython, loadSharedLibs } from '@emscripten-forge/mambajs';
 
-// Bootstrap Python runtime
+// Bootstrap Python runtime (pyjs: `Module.startPython()`, or the init phases
+// of pyjs < 5). Not needed for a program that starts Python itself, such as
+// xeus-python built against pyjs >= 6.
 await bootstrapPython({
   pythonVersion: [3, 11],
   prefix: '/opt/conda',
