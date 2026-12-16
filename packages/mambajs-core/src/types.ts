@@ -22,7 +22,7 @@ export type ISolvedPipPackages = ILock['pipPackages'];
 
 export const DEFAULT_PLATFORM: ILock['platform'] = 'emscripten-wasm32';
 export const DEFAULT_CHANNELS: ILock['channels'] = [
-  'emscripten-forge-4x',
+  'https://prefix.dev/emscripten-forge/6x',
   'conda-forge'
 ];
 export const DEFAULT_CHANNELS_INFO: ILock['channelInfo'] = {
