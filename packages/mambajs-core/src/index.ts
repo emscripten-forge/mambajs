@@ -698,26 +698,22 @@ export interface IBootstrapPythonOptions {
 }
 
 /**
- * Bootstrap Python runtime: start the Python interpreter of a pyjs based
- * Module, once the file system holds the Python environment.
+ * Bootstrap Python runtime: start the Python interpreter of a Module built
+ * against pyjs < 5 (its two init phases), once the file system holds the
+ * Python environment.
  *
- * - pyjs >= 5: `Module.startPython()`. It does nothing if Python is already
- *   running, and a program may start Python itself later (xeus-python built
- *   against pyjs >= 6 does so when the kernel is created), so calling this
- *   is harmless but not needed there.
- * - pyjs < 5: the two init phases `init_phase_1` / `init_phase_2`.
+ * Nothing to do for newer Modules: xeus-python built against pyjs >= 6 has
+ * no init phases and starts Python itself when the kernel is created.
  *
  * @param options
  */
 export async function bootstrapPython(options: IBootstrapPythonOptions) {
   const { Module, prefix, pythonVersion, verbose } = options;
 
-  if (typeof Module.startPython === 'function') {
-    Module.startPython({ env: { PYTHONHOME: prefix } });
+  if (typeof Module.init_phase_1 !== 'function') {
     return;
   }
 
-  // pyjs < 5
   await Module.init_phase_1(prefix, pythonVersion, verbose);
   Module.init_phase_2(prefix, pythonVersion, verbose);
 }

@@ -5,17 +5,14 @@ import { expect } from 'earl';
 // Module was built with.
 
 async function test() {
-  // pyjs >= 5: one synchronous startPython, python's prefix as PYTHONHOME
+  // pyjs >= 6 (no init phases): nothing is called, the program starts Python
   {
     const calls: any[] = [];
     const Module = {
-      startPython: (options: any) => calls.push(['startPython', options]),
-      // (xeus-python still defines these for older loaders: not called)
-      init_phase_1: async () => calls.push(['init_phase_1']),
-      init_phase_2: () => calls.push(['init_phase_2'])
+      startPython: (options: any) => calls.push(['startPython', options])
     };
     await bootstrapPython({ Module, prefix: '/', pythonVersion: [3, 14] });
-    expect(calls).toEqual([['startPython', { env: { PYTHONHOME: '/' } }]]);
+    expect(calls).toEqual([]);
   }
 
   // pyjs < 5: the two init phases, in order, the first one awaited
