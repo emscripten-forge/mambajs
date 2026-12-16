@@ -698,22 +698,24 @@ export interface IBootstrapPythonOptions {
 }
 
 /**
- * Bootstrap Python runtime
+ * Bootstrap Python runtime: start the Python interpreter of a Module built
+ * against pyjs < 5 (its two init phases), once the file system holds the
+ * Python environment.
+ *
+ * Nothing to do for newer Modules: xeus-python built against pyjs >= 6 has
+ * no init phases and starts Python itself when the kernel is created.
  *
  * @param options
  */
 export async function bootstrapPython(options: IBootstrapPythonOptions) {
-  // Assuming these are defined by pyjs
-  await options.Module.init_phase_1(
-    options.prefix,
-    options.pythonVersion,
-    options.verbose
-  );
-  options.Module.init_phase_2(
-    options.prefix,
-    options.pythonVersion,
-    options.verbose
-  );
+  const { Module, prefix, pythonVersion, verbose } = options;
+
+  if (typeof Module.init_phase_1 !== 'function') {
+    return;
+  }
+
+  await Module.init_phase_1(prefix, pythonVersion, verbose);
+  Module.init_phase_2(prefix, pythonVersion, verbose);
 }
 
 export interface ILoadSharedLibsOptions {
